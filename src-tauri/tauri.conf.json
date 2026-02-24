@@ -13,6 +13,7 @@
     "windows": [
       {
         "title": "feeds",
+        "decorations": true,
         "width": 800,
         "height": 600
       }
