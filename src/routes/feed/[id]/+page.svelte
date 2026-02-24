@@ -76,10 +76,39 @@
   function formatDate(ms: number | null): string {
     if (ms == null) return "";
     try {
-      return new Date(ms).toLocaleString();
+      const d = new Date(ms);
+      const now = new Date();
+      if (
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate()
+      ) {
+        return "Today";
+      }
+      if (d.getFullYear() === now.getFullYear()) {
+        return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+      }
+      return String(d.getFullYear());
     } catch {
       return "";
     }
+  }
+
+  function getDomain(url: string): string | null {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return null;
+    }
+  }
+
+  function itemDomainIfExternal(itemLink: string): string | null {
+    if (!subscription?.url) return null;
+    const feedDomain = getDomain(subscription.url);
+    const itemDomain = getDomain(itemLink);
+    if (!feedDomain || !itemDomain) return null;
+    if (itemDomain === feedDomain) return null;
+    return itemDomain.replace(/^www\./, '');
   }
 
   async function openLink(url: string) {
@@ -205,31 +234,28 @@
       {:else if items.length === 0}
         <p class="text-neutral-500">No items yet. Use Refresh all feeds in the navbar to load entries.</p>
       {:else}
-      <ul class="space-y-3">
+      <ul class="space-y-1">
         {#each items as item (item.id)}
-          <li
-            class="p-4 bg-white dark:bg-neutral-800 rounded-lg shadow border border-neutral-200 dark:border-neutral-700"
-          >
+          <li class="py-1">
             <button
               type="button"
-              class="text-left w-full group"
+              class="inline-flex flex-wrap items-baseline gap-x-2 group text-left"
               onclick={() => item.link && openLink(item.link)}
             >
-              <span class="font-medium text-blue-600 dark:text-blue-400 group-hover:underline block">
+              <span class="font-medium text-blue-600 dark:text-blue-400 group-hover:underline">
                 {item.title || "(no title)"}
               </span>
-              {#if item.publishedAt}
-                <span class="text-sm text-neutral-500 dark:text-neutral-400">
-                  {formatDate(item.publishedAt)}
+              {#if itemDomainIfExternal(item.link)}
+                <span class="text-neutral-400 dark:text-neutral-500">
+                  ({itemDomainIfExternal(item.link)})
                 </span>
               {/if}
-              {#if item.content}
-                <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-400 line-clamp-2">
-                  {item.content.replace(/<[^>]+>/g, "").slice(0, 200)}
-                  {item.content.length > 200 ? "…" : ""}
-                </p>
-              {/if}
             </button>
+            {#if item.publishedAt}
+              <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
+                {formatDate(item.publishedAt)}
+              </p>
+            {/if}
           </li>
         {/each}
       </ul>
