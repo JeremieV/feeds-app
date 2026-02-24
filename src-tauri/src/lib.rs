@@ -110,6 +110,7 @@ fn get_remote_config(db: State<Mutex<AppDb>>) -> Result<RemoteConfig, String> {
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct RemoteConfig {
     url: Option<String>,
     auth_token: Option<String>,

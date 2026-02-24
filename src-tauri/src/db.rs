@@ -1,8 +1,13 @@
+use keyring::Entry;
 use rusqlite::OptionalExtension;
 use rusqlite::Connection;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
+
+const KEYRING_SERVICE: &str = "feeds-turso";
+const KEYRING_KEY_URL: &str = "url";
+const KEYRING_KEY_AUTH_TOKEN: &str = "auth_token";
 
 pub struct DbPaths {
     pub synced: PathBuf,
@@ -280,29 +285,55 @@ pub fn delete_subscription(db: &AppDb, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-// Remote config: store url and auth_token in remote_config table
+fn keyring_get(account: &str) -> Option<String> {
+    let entry = Entry::new(KEYRING_SERVICE, account).ok()?;
+    entry.get_password().ok()
+}
+
+fn keyring_set(account: &str, secret: &str) -> Result<(), String> {
+    let entry = Entry::new(KEYRING_SERVICE, account).map_err(|e| e.to_string())?;
+    if secret.is_empty() {
+        entry.delete_password().map_err(|e| e.to_string())?;
+    } else {
+        entry.set_password(secret).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Read Turso URL and auth token from the OS keychain. If keychain is empty, migrates from
+/// remote_config table (if present) and then returns the values.
 pub fn get_remote_config(db: &AppDb) -> Result<(Option<String>, Option<String>), String> {
+    let url = keyring_get(KEYRING_KEY_URL);
+    let auth_token = keyring_get(KEYRING_KEY_AUTH_TOKEN);
+    if url.is_some() || auth_token.is_some() {
+        return Ok((url, auth_token));
+    }
+    // One-time migration from DB to keychain
     let conn = db.synced_conn()?;
-    let url: Option<String> = conn
+    let db_url: Option<String> = conn
         .query_row("SELECT value FROM remote_config WHERE key = 'url'", [], |row| row.get(0))
         .optional()
         .map_err(|e| e.to_string())?;
-    let auth_token: Option<String> = conn
+    let db_token: Option<String> = conn
         .query_row("SELECT value FROM remote_config WHERE key = 'auth_token'", [], |row| row.get(0))
         .optional()
         .map_err(|e| e.to_string())?;
-    Ok((url, auth_token))
+    if db_url.is_some() || db_token.is_some() {
+        let u = db_url.as_deref().unwrap_or("");
+        let t = db_token.as_deref().unwrap_or("");
+        keyring_set(KEYRING_KEY_URL, u)?;
+        keyring_set(KEYRING_KEY_AUTH_TOKEN, t)?;
+        conn.execute("DELETE FROM remote_config WHERE key = 'url' OR key = 'auth_token'", [])
+            .map_err(|e| e.to_string())?;
+        return Ok((db_url, db_token));
+    }
+    Ok((None, None))
 }
 
-pub fn set_remote_config(db: &AppDb, url: &str, auth_token: &str) -> Result<(), String> {
-    let conn = db.synced_conn()?;
-    conn.execute("INSERT OR REPLACE INTO remote_config (key, value) VALUES ('url', ?1)", [url])
-        .map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT OR REPLACE INTO remote_config (key, value) VALUES ('auth_token', ?1)",
-        [auth_token],
-    )
-    .map_err(|e| e.to_string())?;
+/// Store Turso URL and auth token in the OS keychain. Empty strings remove the entries (sign out).
+pub fn set_remote_config(_db: &AppDb, url: &str, auth_token: &str) -> Result<(), String> {
+    keyring_set(KEYRING_KEY_URL, url)?;
+    keyring_set(KEYRING_KEY_AUTH_TOKEN, auth_token)?;
     Ok(())
 }
 
