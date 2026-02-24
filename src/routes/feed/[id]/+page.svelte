@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { page } from "$app/stores";
+  import { goto } from "$app/navigation";
 
   interface FeedItem {
     id: string;
@@ -12,10 +13,38 @@
     fetchedAt: number;
   }
 
+  interface Subscription {
+    id: string;
+    sortOrder: number;
+    url: string;
+    title: string;
+    lastRead: number | null;
+    lastItemPublished: number | null;
+  }
+
   let subscriptionId = $derived($page.params.id);
   let items = $state<FeedItem[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
+  let subscriptionIds = $state<string[]>([]);
+
+  async function loadSubscriptionsOrder() {
+    try {
+      const subs = await invoke<Subscription[]>("get_subscriptions");
+      subscriptionIds = subs.map((s) => s.id);
+    } catch {
+      subscriptionIds = [];
+    }
+  }
+
+  function getPrevNext(): { prev: string | null; next: string | null } {
+    const idx = subscriptionIds.indexOf(subscriptionId ?? "");
+    if (idx === -1) return { prev: null, next: null };
+    return {
+      prev: idx > 0 ? subscriptionIds[idx - 1] : null,
+      next: idx >= 0 && idx < subscriptionIds.length - 1 ? subscriptionIds[idx + 1] : null,
+    };
+  }
 
   async function loadItems() {
     if (!subscriptionId) return;
@@ -49,11 +78,74 @@
     }
   }
 
+  function goPrev() {
+    const { prev } = getPrevNext();
+    if (prev) goto(`/feed/${prev}`);
+  }
+
+  function goNext() {
+    const { next } = getPrevNext();
+    if (next) goto(`/feed/${next}`);
+  }
+
+  function handleKeydown(e: KeyboardEvent) {
+    const target = e.target as HTMLElement;
+    if (target.closest("input") || target.closest("textarea") || target.closest("[contenteditable]")) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      goPrev();
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      goNext();
+    }
+  }
+
+  let touchStartX = 0;
+  const SWIPE_THRESHOLD = 80;
+
+  function handleTouchStart(e: TouchEvent) {
+    touchStartX = e.touches[0]?.clientX ?? 0;
+  }
+
+  function handleTouchEnd(e: TouchEvent) {
+    const endX = e.changedTouches[0]?.clientX ?? 0;
+    const deltaX = touchStartX - endX;
+    if (Math.abs(deltaX) > SWIPE_THRESHOLD) {
+      if (deltaX > 0) goNext();
+      else goPrev();
+    }
+  }
+
+  let wheelAccum = 0;
+  const WHEEL_THRESHOLD = 100;
+
+  function handleWheel(e: WheelEvent) {
+    if (Math.abs(e.deltaX) < Math.abs(e.deltaY)) return;
+    wheelAccum += e.deltaX;
+    if (wheelAccum >= WHEEL_THRESHOLD) {
+      wheelAccum = 0;
+      goNext();
+    } else if (wheelAccum <= -WHEEL_THRESHOLD) {
+      wheelAccum = 0;
+      goPrev();
+    }
+  }
+
   $effect(() => {
     subscriptionId = $page.params.id;
-    if (subscriptionId) loadItems();
+    if (subscriptionId) {
+      loadItems();
+      loadSubscriptionsOrder();
+    }
   });
 </script>
+
+<svelte:window
+  onkeydown={handleKeydown}
+  ontouchstart={handleTouchStart}
+  ontouchend={handleTouchEnd}
+  onwheel={handleWheel}
+/>
 
 <main class="min-h-screen bg-neutral-100 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 p-6">
   <div class="max-w-4xl mx-auto">
