@@ -1,7 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { page } from "$app/stores";
-  import { goto } from "$app/navigation";
 
   interface FeedItem {
     id: string;
@@ -17,7 +16,6 @@
   let items = $state<FeedItem[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
-  let fetchLoading = $state(false);
 
   async function loadItems() {
     if (!subscriptionId) return;
@@ -30,19 +28,6 @@
       items = [];
     } finally {
       loading = false;
-    }
-  }
-
-  async function handleFetch() {
-    if (!subscriptionId) return;
-    fetchLoading = true;
-    try {
-      await invoke("fetch_feed", { subscriptionId });
-      await loadItems();
-    } catch (e) {
-      error = String(e);
-    } finally {
-      fetchLoading = false;
     }
   }
 
@@ -85,35 +70,10 @@
       <p class="text-neutral-500">Loading feed items…</p>
     {:else if error}
       <p class="text-red-600 dark:text-red-400">{error}</p>
-      <button
-        type="button"
-        class="mt-2 rounded bg-blue-600 text-white px-4 py-2 hover:bg-blue-700"
-        onclick={handleFetch}
-      >
-        Fetch feed
-      </button>
     {:else if items.length === 0}
-      <p class="text-neutral-500 mb-4">No items yet. Fetch the feed to load entries.</p>
-      <button
-        type="button"
-        class="rounded bg-blue-600 text-white px-4 py-2 hover:bg-blue-700 disabled:opacity-50"
-        onclick={handleFetch}
-        disabled={fetchLoading}
-      >
-        {fetchLoading ? "Fetching…" : "Fetch feed"}
-      </button>
+      <p class="text-neutral-500">No items yet. Use Refresh all feeds in the navbar to load entries.</p>
     {:else}
-      <div class="flex items-center justify-between mb-4">
-        <h1 class="text-xl font-semibold">Feed items</h1>
-        <button
-          type="button"
-          class="rounded bg-neutral-200 dark:bg-neutral-600 px-3 py-1.5 text-sm hover:bg-neutral-300 dark:hover:bg-neutral-500 disabled:opacity-50"
-          onclick={handleFetch}
-          disabled={fetchLoading}
-        >
-          {fetchLoading ? "Fetching…" : "Refresh"}
-        </button>
-      </div>
+      <h1 class="text-xl font-semibold mb-4">Feed items</h1>
       <ul class="space-y-3">
         {#each items as item (item.id)}
           <li
