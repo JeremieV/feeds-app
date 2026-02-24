@@ -1,7 +1,13 @@
 mod db;
 mod feed;
 
-use db::{delete_subscription as db_delete_subscription, get_feed_items as db_get_feed_items, get_remote_config as db_get_remote_config, get_subscription_by_id, get_subscriptions as db_get_subscriptions, insert_feed_items, set_remote_config as db_set_remote_config, set_subscription_last_item_published, set_subscription_title_if_empty, AppDb, Subscription};
+use db::{
+    delete_subscription as db_delete_subscription, get_feed_items as db_get_feed_items,
+    get_remote_config as db_get_remote_config, get_subscription_by_id as db_get_subscription_by_id,
+    get_subscriptions as db_get_subscriptions,
+    insert_feed_items, set_remote_config as db_set_remote_config, set_subscription_last_item_published,
+    set_subscription_link_and_description, set_subscription_title_if_empty, AppDb, Subscription,
+};
 use std::sync::Mutex;
 use tauri::Manager;
 use tauri::State;
@@ -10,6 +16,12 @@ use tauri::State;
 fn get_subscriptions(db: State<Mutex<AppDb>>) -> Result<Vec<Subscription>, String> {
     let db = db.lock().map_err(|e| e.to_string())?;
     db_get_subscriptions(&db)
+}
+
+#[tauri::command]
+fn get_subscription(db: State<Mutex<AppDb>>, id: String) -> Result<Option<Subscription>, String> {
+    let db = db.lock().map_err(|e| e.to_string())?;
+    db_get_subscription_by_id(&db, &id)
 }
 
 #[tauri::command]
@@ -50,9 +62,9 @@ fn update_subscription(
 #[tauri::command]
 fn fetch_feed(db: State<Mutex<AppDb>>, subscription_id: String) -> Result<FetchFeedResult, String> {
     let db = db.lock().map_err(|e| e.to_string())?;
-    let sub = get_subscription_by_id(&db, &subscription_id)?
+    let sub = db_get_subscription_by_id(&db, &subscription_id)?
         .ok_or_else(|| "Subscription not found".to_string())?;
-    let (feed_title, entries) = feed::fetch_and_parse(&sub.url)?;
+    let (feed_title, feed_link, feed_description, entries) = feed::fetch_and_parse(&sub.url)?;
     let latest_ts = entries.iter().filter_map(|(_, _, _, pt, _)| *pt).max();
     let items: Vec<(String, String, String, Option<i64>, Option<String>)> = entries
         .into_iter()
@@ -62,11 +74,17 @@ fn fetch_feed(db: State<Mutex<AppDb>>, subscription_id: String) -> Result<FetchF
     if let Some(ts) = latest_ts {
         set_subscription_last_item_published(&db, &subscription_id, ts)?;
     }
-    if let Some(title) = feed_title {
+    if let Some(ref title) = feed_title {
         if !title.is_empty() {
-            set_subscription_title_if_empty(&db, &subscription_id, &title)?;
+            set_subscription_title_if_empty(&db, &subscription_id, title)?;
         }
     }
+    set_subscription_link_and_description(
+        &db,
+        &subscription_id,
+        feed_link.as_deref(),
+        feed_description.as_deref(),
+    )?;
     Ok(FetchFeedResult { item_count: inserted })
 }
 
@@ -128,6 +146,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_subscriptions,
+            get_subscription,
             add_feed,
             delete_subscription,
             update_subscription,

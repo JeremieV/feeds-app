@@ -133,7 +133,7 @@
 
 <div class="min-h-screen flex flex-col bg-neutral-100 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100">
   <nav class="shrink-0 flex items-center gap-3 px-4 py-3 bg-white dark:bg-neutral-800 border-b border-neutral-200 dark:border-neutral-700">
-    <span class="font-semibold text-lg mr-4">Feeds</span>
+    <a href="/" class="font-semibold text-lg mr-4 text-neutral-900 dark:text-neutral-100 hover:underline">Feeds</a>
     <button
       type="button"
       class="rounded px-3 py-1.5 text-sm bg-neutral-200 dark:bg-neutral-600 hover:bg-neutral-300 dark:hover:bg-neutral-500 disabled:opacity-50"

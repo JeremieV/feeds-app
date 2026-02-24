@@ -18,11 +18,14 @@
     sortOrder: number;
     url: string;
     title: string;
+    link: string | null;
+    description: string | null;
     lastRead: number | null;
     lastItemPublished: number | null;
   }
 
   let subscriptionId = $derived($page.params.id);
+  let subscription = $state<Subscription | null>(null);
   let items = $state<FeedItem[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
@@ -44,6 +47,16 @@
       prev: idx > 0 ? subscriptionIds[idx - 1] : null,
       next: idx >= 0 && idx < subscriptionIds.length - 1 ? subscriptionIds[idx + 1] : null,
     };
+  }
+
+  async function loadSubscription() {
+    if (!subscriptionId) return;
+    try {
+      const sub = await invoke<Subscription | null>("get_subscription", { id: subscriptionId });
+      subscription = sub;
+    } catch {
+      subscription = null;
+    }
   }
 
   async function loadItems() {
@@ -134,6 +147,7 @@
   $effect(() => {
     subscriptionId = $page.params.id;
     if (subscriptionId) {
+      loadSubscription();
       loadItems();
       loadSubscriptionsOrder();
     }
@@ -149,23 +163,48 @@
 
 <main class="min-h-screen bg-neutral-100 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 p-6">
   <div class="max-w-4xl mx-auto">
-    <a
-      href="/"
-      class="inline-block text-blue-600 dark:text-blue-400 hover:underline mb-6"
-    >
-      ← Back to feeds
-    </a>
-
     {#if !subscriptionId}
       <p class="text-neutral-500">No feed selected.</p>
     {:else if loading}
-      <p class="text-neutral-500">Loading feed items…</p>
-    {:else if error}
-      <p class="text-red-600 dark:text-red-400">{error}</p>
-    {:else if items.length === 0}
-      <p class="text-neutral-500">No items yet. Use Refresh all feeds in the navbar to load entries.</p>
+      <p class="text-neutral-500">Loading…</p>
     {:else}
-      <h1 class="text-xl font-semibold mb-4">Feed items</h1>
+      {#if subscription}
+        <header class="mb-6 space-y-1">
+          {#if subscription.title}
+            <h1 class="text-xl font-semibold">{subscription.title}</h1>
+          {/if}
+          {#if subscription.link}
+            <p class="text-sm">
+              <a
+                href={subscription.link}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-blue-600 dark:text-blue-400 hover:underline break-all"
+              >
+                {subscription.link}
+              </a>
+            </p>
+          {/if}
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
+            <a
+              href={subscription.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-blue-600 dark:text-blue-400 hover:underline break-all"
+            >
+              {subscription.url}
+            </a>
+          </p>
+          {#if subscription.description}
+            <p class="text-sm text-neutral-600 dark:text-neutral-400 mt-2">{subscription.description}</p>
+          {/if}
+        </header>
+      {/if}
+      {#if error}
+        <p class="text-red-600 dark:text-red-400">{error}</p>
+      {:else if items.length === 0}
+        <p class="text-neutral-500">No items yet. Use Refresh all feeds in the navbar to load entries.</p>
+      {:else}
       <ul class="space-y-3">
         {#each items as item (item.id)}
           <li
@@ -194,6 +233,7 @@
           </li>
         {/each}
       </ul>
+      {/if}
     {/if}
   </div>
 </main>

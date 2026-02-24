@@ -49,6 +49,9 @@ fn run_synced_migrations(conn: &Connection) -> Result<(), String> {
         ",
     )
     .map_err(|e| e.to_string())?;
+    // Add link and description columns if missing (existing DBs)
+    let _ = conn.execute("ALTER TABLE subscriptions ADD COLUMN link TEXT", []);
+    let _ = conn.execute("ALTER TABLE subscriptions ADD COLUMN description TEXT", []);
     Ok(())
 }
 
@@ -99,6 +102,8 @@ pub struct Subscription {
     pub sort_order: i64,
     pub url: String,
     pub title: String,
+    pub link: Option<String>,
+    pub description: Option<String>,
     pub last_read: Option<i64>,
     pub last_item_published: Option<i64>,
 }
@@ -106,7 +111,7 @@ pub struct Subscription {
 pub fn get_subscriptions(db: &AppDb) -> Result<Vec<Subscription>, String> {
     let conn = db.synced_conn()?;
     let mut stmt = conn
-        .prepare("SELECT id, sort_order, url, title, last_read, last_item_published FROM subscriptions ORDER BY sort_order ASC")
+        .prepare("SELECT id, sort_order, url, title, link, description, last_read, last_item_published FROM subscriptions ORDER BY sort_order ASC")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |row| {
@@ -115,8 +120,10 @@ pub fn get_subscriptions(db: &AppDb) -> Result<Vec<Subscription>, String> {
                 sort_order: row.get(1)?,
                 url: row.get(2)?,
                 title: row.get(3)?,
-                last_read: row.get(4)?,
-                last_item_published: row.get(5)?,
+                link: row.get(4)?,
+                description: row.get(5)?,
+                last_read: row.get(6)?,
+                last_item_published: row.get(7)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -139,7 +146,7 @@ pub fn add_feed(db: &AppDb, url: String, title: Option<String>) -> Result<Subscr
     let id = uuid::Uuid::new_v4().to_string();
     let title = title.unwrap_or_default();
     conn.execute(
-        "INSERT INTO subscriptions (id, sort_order, url, title, last_read, last_item_published) VALUES (?1, ?2, ?3, ?4, NULL, NULL)",
+        "INSERT INTO subscriptions (id, sort_order, url, title, link, description, last_read, last_item_published) VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, NULL)",
         rusqlite::params![id, next_order, url, title],
     )
     .map_err(|e| e.to_string())?;
@@ -148,6 +155,8 @@ pub fn add_feed(db: &AppDb, url: String, title: Option<String>) -> Result<Subscr
         sort_order: next_order,
         url,
         title,
+        link: None,
+        description: None,
         last_read: None,
         last_item_published: None,
     })
@@ -170,7 +179,7 @@ pub fn update_subscription(
     }
     let sub = conn
         .query_row(
-            "SELECT id, sort_order, url, title, last_read, last_item_published FROM subscriptions WHERE id = ?1",
+            "SELECT id, sort_order, url, title, link, description, last_read, last_item_published FROM subscriptions WHERE id = ?1",
             [id],
             |row| {
                 Ok(Subscription {
@@ -178,8 +187,10 @@ pub fn update_subscription(
                     sort_order: row.get(1)?,
                     url: row.get(2)?,
                     title: row.get(3)?,
-                    last_read: row.get(4)?,
-                    last_item_published: row.get(5)?,
+                    link: row.get(4)?,
+                    description: row.get(5)?,
+                    last_read: row.get(6)?,
+                    last_item_published: row.get(7)?,
                 })
             },
         )
@@ -190,7 +201,7 @@ pub fn update_subscription(
 pub fn get_subscription_by_id(db: &AppDb, id: &str) -> Result<Option<Subscription>, String> {
     let conn = db.synced_conn()?;
     let mut stmt = conn
-        .prepare("SELECT id, sort_order, url, title, last_read, last_item_published FROM subscriptions WHERE id = ?1")
+        .prepare("SELECT id, sort_order, url, title, link, description, last_read, last_item_published FROM subscriptions WHERE id = ?1")
         .map_err(|e| e.to_string())?;
     let mut rows = stmt.query([id]).map_err(|e| e.to_string())?;
     if let Some(row) = rows.next().map_err(|e| e.to_string())? {
@@ -199,8 +210,10 @@ pub fn get_subscription_by_id(db: &AppDb, id: &str) -> Result<Option<Subscriptio
             sort_order: row.get(1).map_err(|e| e.to_string())?,
             url: row.get(2).map_err(|e| e.to_string())?,
             title: row.get(3).map_err(|e| e.to_string())?,
-            last_read: row.get(4).map_err(|e| e.to_string())?,
-            last_item_published: row.get(5).map_err(|e| e.to_string())?,
+            link: row.get(4).map_err(|e| e.to_string())?,
+            description: row.get(5).map_err(|e| e.to_string())?,
+            last_read: row.get(6).map_err(|e| e.to_string())?,
+            last_item_published: row.get(7).map_err(|e| e.to_string())?,
         };
         return Ok(Some(sub));
     }
@@ -228,6 +241,27 @@ pub fn set_subscription_title_if_empty(db: &AppDb, subscription_id: &str, title:
         rusqlite::params![title, subscription_id],
     )
     .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn set_subscription_link_and_description(
+    db: &AppDb,
+    subscription_id: &str,
+    link: Option<&str>,
+    description: Option<&str>,
+) -> Result<(), String> {
+    let conn = db.synced_conn()?;
+    if let Some(link) = link {
+        conn.execute("UPDATE subscriptions SET link = ?1 WHERE id = ?2", rusqlite::params![link, subscription_id])
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(description) = description {
+        conn.execute(
+            "UPDATE subscriptions SET description = ?1 WHERE id = ?2",
+            rusqlite::params![description, subscription_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 

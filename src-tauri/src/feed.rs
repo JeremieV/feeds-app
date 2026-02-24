@@ -1,14 +1,29 @@
 use feed_rs::parser;
 use std::io::Cursor;
 
-/// Fetch feed from URL, parse, return (feed_title, entries) where each entry is (id, title, link, published_at_ms, content).
-pub fn fetch_and_parse(url: &str) -> Result<(Option<String>, Vec<(String, String, String, Option<i64>, Option<String>)>), String> {
+/// Fetch feed from URL, parse, return (feed_title, feed_link, feed_description, entries).
+pub fn fetch_and_parse(
+    url: &str,
+) -> Result<
+    (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Vec<(String, String, String, Option<i64>, Option<String>)>,
+    ),
+    String,
+> {
     let body = reqwest::blocking::get(url)
         .map_err(|e| e.to_string())?
         .bytes()
         .map_err(|e| e.to_string())?;
     let feed = parser::parse(Cursor::new(body.as_ref())).map_err(|e| e.to_string())?;
     let feed_title = feed.title.map(|t| t.content);
+    let feed_link = feed
+        .links
+        .first()
+        .map(|l| l.href.clone());
+    let feed_description = feed.description.map(|t| t.content);
     let entries: Vec<_> = feed
         .entries
         .into_iter()
@@ -34,5 +49,5 @@ pub fn fetch_and_parse(url: &str) -> Result<(Option<String>, Vec<(String, String
             (id, title, link, published_at, content)
         })
         .collect();
-    Ok((feed_title, entries))
+    Ok((feed_title, feed_link, feed_description, entries))
 }
