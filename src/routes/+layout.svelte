@@ -66,6 +66,13 @@
   async function refreshAllFeeds() {
     refreshAllLoading = true;
     try {
+      if (remoteSignedIn) {
+        try {
+          await invoke("sync_subscriptions");
+        } catch {
+          // ignore sync errors
+        }
+      }
       const subs = await invoke<Subscription[]>("get_subscriptions");
       for (const sub of subs) {
         try {

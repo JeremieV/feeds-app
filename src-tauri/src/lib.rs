@@ -2,50 +2,72 @@ mod db;
 mod feed;
 
 use db::{
-    delete_subscription as db_delete_subscription, get_feed_items as db_get_feed_items,
-    get_remote_config as db_get_remote_config, get_subscription_by_id as db_get_subscription_by_id,
-    get_subscriptions as db_get_subscriptions,
-    insert_feed_items, set_remote_config as db_set_remote_config, set_subscription_last_item_published,
-    set_subscription_link_and_description, set_subscription_title_if_empty, AppDb, Subscription,
+    add_feed as db_add_feed, delete_feed_items_for_subscription as db_delete_feed_items,
+    delete_subscription_from_subs as db_delete_subscription_from_subs,
+    get_feed_items as db_get_feed_items, get_remote_config as db_get_remote_config,
+    get_subscription_by_id as db_get_subscription_by_id, get_subscriptions as db_get_subscriptions,
+    insert_feed_items as db_insert_feed_items,
+    run_subscription_schema_on_conn as db_run_subscription_schema,
+    set_remote_config_credentials as db_set_remote_config_credentials,
+    set_subscription_last_item_published as db_set_subscription_last_item_published,
+    set_subscription_link_and_description as db_set_subscription_link_and_description,
+    set_subscription_title_if_empty as db_set_subscription_title_if_empty,
+    update_subscription as db_update_subscription, AppDb, Subscription,
 };
 use std::sync::Mutex;
 use tauri::Manager;
 use tauri::State;
 
 #[tauri::command]
-fn get_subscriptions(db: State<Mutex<AppDb>>) -> Result<Vec<Subscription>, String> {
-    let db = db.lock().map_err(|e| e.to_string())?;
-    db_get_subscriptions(&db)
+async fn get_subscriptions(db: State<'_, Mutex<AppDb>>) -> Result<Vec<Subscription>, String> {
+    let conn = {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        guard.subs_conn()?
+    };
+    db_get_subscriptions(&conn).await
 }
 
 #[tauri::command]
-fn get_subscription(db: State<Mutex<AppDb>>, id: String) -> Result<Option<Subscription>, String> {
-    let db = db.lock().map_err(|e| e.to_string())?;
-    db_get_subscription_by_id(&db, &id)
+async fn get_subscription(
+    db: State<'_, Mutex<AppDb>>,
+    id: String,
+) -> Result<Option<Subscription>, String> {
+    let conn = {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        guard.subs_conn()?
+    };
+    db_get_subscription_by_id(&conn, &id).await
 }
 
 #[tauri::command]
-fn add_feed(
-    db: State<Mutex<AppDb>>,
+async fn add_feed(
+    db: State<'_, Mutex<AppDb>>,
     url: String,
     title: Option<String>,
 ) -> Result<Subscription, String> {
     if !is_valid_url(&url) {
         return Err("Invalid URL".to_string());
     }
-    let db = db.lock().map_err(|e| e.to_string())?;
-    db::add_feed(&db, url, title)
+    let conn = {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        guard.subs_conn()?
+    };
+    db_add_feed(&conn, url, title).await
 }
 
 #[tauri::command]
-fn delete_subscription(db: State<Mutex<AppDb>>, id: String) -> Result<(), String> {
-    let db = db.lock().map_err(|e| e.to_string())?;
-    db_delete_subscription(&db, &id)
+async fn delete_subscription(db: State<'_, Mutex<AppDb>>, id: String) -> Result<(), String> {
+    let (cache_conn, subs_conn) = {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        (guard.cache_conn()?, guard.subs_conn()?)
+    };
+    db_delete_feed_items(&cache_conn, &id).await?;
+    db_delete_subscription_from_subs(&subs_conn, &id).await
 }
 
 #[tauri::command]
-fn update_subscription(
-    db: State<Mutex<AppDb>>,
+async fn update_subscription(
+    db: State<'_, Mutex<AppDb>>,
     id: String,
     title: Option<String>,
     url: Option<String>,
@@ -55,14 +77,24 @@ fn update_subscription(
             return Err("Invalid URL".to_string());
         }
     }
-    let db = db.lock().map_err(|e| e.to_string())?;
-    db::update_subscription(&db, &id, title.as_deref(), url.as_deref())
+    let conn = {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        guard.subs_conn()?
+    };
+    db_update_subscription(&conn, &id, title.as_deref(), url.as_deref()).await
 }
 
 #[tauri::command]
-fn fetch_feed(db: State<Mutex<AppDb>>, subscription_id: String) -> Result<FetchFeedResult, String> {
-    let db = db.lock().map_err(|e| e.to_string())?;
-    let sub = db_get_subscription_by_id(&db, &subscription_id)?
+async fn fetch_feed(
+    db: State<'_, Mutex<AppDb>>,
+    subscription_id: String,
+) -> Result<FetchFeedResult, String> {
+    let (subs_conn, cache_conn) = {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        (guard.subs_conn()?, guard.cache_conn()?)
+    };
+    let sub = db_get_subscription_by_id(&subs_conn, &subscription_id)
+        .await?
         .ok_or_else(|| "Subscription not found".to_string())?;
     let (feed_title, feed_link, feed_description, entries) = feed::fetch_and_parse(&sub.url)?;
     let latest_ts = entries.iter().filter_map(|(_, _, _, pt, _)| *pt).max();
@@ -70,21 +102,22 @@ fn fetch_feed(db: State<Mutex<AppDb>>, subscription_id: String) -> Result<FetchF
         .into_iter()
         .map(|(id, title, link, published_at, content)| (id, title, link, published_at, content))
         .collect();
-    let inserted = insert_feed_items(&db, &subscription_id, items)?;
+    let inserted = db_insert_feed_items(&cache_conn, &subscription_id, items).await?;
     if let Some(ts) = latest_ts {
-        set_subscription_last_item_published(&db, &subscription_id, ts)?;
+        db_set_subscription_last_item_published(&subs_conn, &subscription_id, ts).await?;
     }
     if let Some(ref title) = feed_title {
         if !title.is_empty() {
-            set_subscription_title_if_empty(&db, &subscription_id, title)?;
+            db_set_subscription_title_if_empty(&subs_conn, &subscription_id, title).await?;
         }
     }
-    set_subscription_link_and_description(
-        &db,
+    db_set_subscription_link_and_description(
+        &subs_conn,
         &subscription_id,
         feed_link.as_deref(),
         feed_description.as_deref(),
-    )?;
+    )
+    .await?;
     Ok(FetchFeedResult { item_count: inserted })
 }
 
@@ -94,18 +127,20 @@ struct FetchFeedResult {
 }
 
 #[tauri::command]
-fn get_feed_items(
-    db: State<Mutex<AppDb>>,
+async fn get_feed_items(
+    db: State<'_, Mutex<AppDb>>,
     subscription_id: String,
 ) -> Result<Vec<db::FeedItem>, String> {
-    let db = db.lock().map_err(|e| e.to_string())?;
-    db_get_feed_items(&db, &subscription_id)
+    let conn = {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        guard.cache_conn()?
+    };
+    db_get_feed_items(&conn, &subscription_id).await
 }
 
 #[tauri::command]
-fn get_remote_config(db: State<Mutex<AppDb>>) -> Result<RemoteConfig, String> {
-    let db = db.lock().map_err(|e| e.to_string())?;
-    let (url, auth_token) = db_get_remote_config(&db)?;
+fn get_remote_config(_db: State<'_, Mutex<AppDb>>) -> Result<RemoteConfig, String> {
+    let (url, auth_token) = db_get_remote_config()?;
     Ok(RemoteConfig { url, auth_token })
 }
 
@@ -117,13 +152,49 @@ struct RemoteConfig {
 }
 
 #[tauri::command]
-fn set_remote_config(
-    db: State<Mutex<AppDb>>,
+async fn set_remote_config(
+    db: State<'_, Mutex<AppDb>>,
     url: String,
     auth_token: String,
 ) -> Result<(), String> {
-    let db = db.lock().map_err(|e| e.to_string())?;
-    db_set_remote_config(&db, &url, &auth_token)
+    db_set_remote_config_credentials(&url, &auth_token)?;
+    if url.trim().is_empty() && auth_token.trim().is_empty() {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        *guard.replica.lock().map_err(|e| e.to_string())? = None;
+        return Ok(());
+    }
+    let (path, url, auth_token) = {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        (
+            guard.replica_path.to_string_lossy().to_string(),
+            url.trim().to_string(),
+            auth_token.trim().to_string(),
+        )
+    };
+    let replica_db = libsql::Builder::new_remote_replica(&path, url, auth_token)
+        .build()
+        .await
+        .map_err(|e| e.to_string())?;
+    let conn = replica_db.connect().map_err(|e| e.to_string())?;
+    db_run_subscription_schema(&conn).await?;
+    let guard = db.lock().map_err(|e| e.to_string())?;
+    *guard.replica.lock().map_err(|e| e.to_string())? = Some(replica_db);
+    Ok(())
+}
+
+#[tauri::command]
+async fn sync_subscriptions(db: State<'_, Mutex<AppDb>>) -> Result<(), String> {
+    let replica = {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        let mut replica_guard = guard.replica.lock().map_err(|e| e.to_string())?;
+        std::mem::take(&mut *replica_guard)
+    };
+    if let Some(replica_db) = replica {
+        replica_db.sync().await.map_err(|e| e.to_string())?;
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        *guard.replica.lock().map_err(|e| e.to_string())? = Some(replica_db);
+    }
+    Ok(())
 }
 
 fn is_valid_url(s: &str) -> bool {
@@ -141,8 +212,29 @@ pub fn run() {
                 .expect("failed to get app data dir");
             let synced = app_data_dir.join("subscriptions.db");
             let local = app_data_dir.join("local.db");
-            db::init_dbs(&synced, &local)?;
-            app.manage(Mutex::new(db::AppDb::new(synced, local)));
+            let replica_path = app_data_dir.join("subscriptions_replica.db");
+            let app_db = tauri::async_runtime::block_on(async {
+                db::init_dbs(&synced, &local, &replica_path).await
+            })?;
+            let (url, auth_token) = db::get_remote_config()?;
+            if let (Some(u), Some(t)) = (&url, &auth_token) {
+                if !u.is_empty() && !t.is_empty() {
+                    let path = replica_path.to_string_lossy().to_string();
+                    match tauri::async_runtime::block_on(async {
+                        libsql::Builder::new_remote_replica(&path, u.clone(), t.clone())
+                            .build()
+                            .await
+                    }) {
+                        Ok(replica_db) => {
+                            let conn = replica_db.connect().map_err(|e| e.to_string())?;
+                            tauri::async_runtime::block_on(db::run_subscription_schema_on_conn(&conn))?;
+                            *app_db.replica.lock().map_err(|e| e.to_string())? = Some(replica_db);
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+            app.manage(Mutex::new(app_db));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -155,6 +247,7 @@ pub fn run() {
             get_feed_items,
             get_remote_config,
             set_remote_config,
+            sync_subscriptions,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
