@@ -2,7 +2,7 @@ use keyring::Entry;
 use libsql::{params, Connection, Database};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 const KEYRING_SERVICE: &str = "feeds-turso";
 const KEYRING_KEY_URL: &str = "url";
@@ -11,7 +11,7 @@ const KEYRING_KEY_AUTH_TOKEN: &str = "auth_token";
 pub struct AppDb {
     pub subscriptions_db: Database,
     pub cache_db: Database,
-    pub replica: Mutex<Option<Database>>,
+    pub replica: Mutex<Option<Arc<Database>>>,
     pub replica_path: PathBuf,
 }
 
@@ -25,7 +25,16 @@ impl AppDb {
         }
     }
 
+    /// Returns a clone of the replica Arc if present. Use with run_subs_in_blocking so
+    /// connection is created and dropped in a blocking thread (avoids tokio runtime drop panic).
+    pub fn replica_arc(&self) -> Option<Arc<Database>> {
+        let guard = self.replica.lock().ok()?;
+        guard.as_ref().cloned()
+    }
+
     /// Get a connection to the subscriptions source (replica if present, else local).
+    /// When replica is present, callers must use run_subs_in_blocking instead so the
+    /// connection is not dropped on an async worker.
     pub fn subs_conn(&self) -> Result<Connection, String> {
         let guard = self.replica.lock().map_err(|e| e.to_string())?;
         if let Some(ref db) = *guard {

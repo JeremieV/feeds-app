@@ -2,7 +2,7 @@ use feed_rs::parser;
 use std::io::Cursor;
 
 /// Fetch feed from URL, parse, return (feed_title, feed_link, feed_description, entries).
-pub fn fetch_and_parse(
+pub async fn fetch_and_parse(
     url: &str,
 ) -> Result<
     (
@@ -13,9 +13,11 @@ pub fn fetch_and_parse(
     ),
     String,
 > {
-    let body = reqwest::blocking::get(url)
+    let body = reqwest::get(url)
+        .await
         .map_err(|e| e.to_string())?
         .bytes()
+        .await
         .map_err(|e| e.to_string())?;
     let feed = parser::parse(Cursor::new(body.as_ref())).map_err(|e| e.to_string())?;
     let feed_title = feed.title.map(|t| t.content);

@@ -14,17 +14,52 @@ use db::{
     set_subscription_title_if_empty as db_set_subscription_title_if_empty,
     update_subscription as db_update_subscription, AppDb, Subscription,
 };
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri::State;
 
+/// Run an async subscription-db operation on a dedicated OS thread with its own runtime,
+/// so any libsql Connection/runtime is created and dropped there (avoids tokio panic).
+async fn run_subs_in_blocking<F, Fut, R>(arc: Arc<libsql::Database>, f: F) -> Result<R, String>
+where
+    F: FnOnce(Arc<libsql::Database>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<R, String>> + Send,
+    R: Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let result = (|| -> Result<R, String> {
+            let rt = tauri::async_runtime::TokioRuntime::new().map_err(|e| e.to_string())?;
+            rt.block_on(f(arc))
+        })();
+        let _ = tx.send(result);
+    });
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv().map_err(|_| "replica op thread exited without sending".to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn get_subscriptions(db: State<'_, Mutex<AppDb>>) -> Result<Vec<Subscription>, String> {
-    let conn = {
+    let arc = {
         let guard = db.lock().map_err(|e| e.to_string())?;
-        guard.subs_conn()?
+        guard.replica_arc()
     };
-    db_get_subscriptions(&conn).await
+    if let Some(arc) = arc {
+        run_subs_in_blocking(arc, |arc| async move {
+            let conn = arc.connect().map_err(|e| e.to_string())?;
+            db_get_subscriptions(&conn).await
+        })
+        .await
+    } else {
+        let conn = {
+            let guard = db.lock().map_err(|e| e.to_string())?;
+            guard.subs_conn()?
+        };
+        db_get_subscriptions(&conn).await
+    }
 }
 
 #[tauri::command]
@@ -32,11 +67,23 @@ async fn get_subscription(
     db: State<'_, Mutex<AppDb>>,
     id: String,
 ) -> Result<Option<Subscription>, String> {
-    let conn = {
+    let arc = {
         let guard = db.lock().map_err(|e| e.to_string())?;
-        guard.subs_conn()?
+        guard.replica_arc()
     };
-    db_get_subscription_by_id(&conn, &id).await
+    if let Some(arc) = arc {
+        run_subs_in_blocking(arc, move |arc| async move {
+            let conn = arc.connect().map_err(|e| e.to_string())?;
+            db_get_subscription_by_id(&conn, &id).await
+        })
+        .await
+    } else {
+        let conn = {
+            let guard = db.lock().map_err(|e| e.to_string())?;
+            guard.subs_conn()?
+        };
+        db_get_subscription_by_id(&conn, &id).await
+    }
 }
 
 #[tauri::command]
@@ -48,21 +95,45 @@ async fn add_feed(
     if !is_valid_url(&url) {
         return Err("Invalid URL".to_string());
     }
-    let conn = {
+    let arc = {
         let guard = db.lock().map_err(|e| e.to_string())?;
-        guard.subs_conn()?
+        guard.replica_arc()
     };
-    db_add_feed(&conn, url, title).await
+    if let Some(arc) = arc {
+        run_subs_in_blocking(arc, move |arc| async move {
+            let conn = arc.connect().map_err(|e| e.to_string())?;
+            db_add_feed(&conn, url, title).await
+        })
+        .await
+    } else {
+        let conn = {
+            let guard = db.lock().map_err(|e| e.to_string())?;
+            guard.subs_conn()?
+        };
+        db_add_feed(&conn, url, title).await
+    }
 }
 
 #[tauri::command]
 async fn delete_subscription(db: State<'_, Mutex<AppDb>>, id: String) -> Result<(), String> {
-    let (cache_conn, subs_conn) = {
+    let (arc, cache_conn) = {
         let guard = db.lock().map_err(|e| e.to_string())?;
-        (guard.cache_conn()?, guard.subs_conn()?)
+        (guard.replica_arc(), guard.cache_conn()?)
     };
     db_delete_feed_items(&cache_conn, &id).await?;
-    db_delete_subscription_from_subs(&subs_conn, &id).await
+    if let Some(arc) = arc {
+        run_subs_in_blocking(arc, move |arc| async move {
+            let conn = arc.connect().map_err(|e| e.to_string())?;
+            db_delete_subscription_from_subs(&conn, &id).await
+        })
+        .await
+    } else {
+        let subs_conn = {
+            let guard = db.lock().map_err(|e| e.to_string())?;
+            guard.subs_conn()?
+        };
+        db_delete_subscription_from_subs(&subs_conn, &id).await
+    }
 }
 
 #[tauri::command]
@@ -77,11 +148,23 @@ async fn update_subscription(
             return Err("Invalid URL".to_string());
         }
     }
-    let conn = {
+    let arc = {
         let guard = db.lock().map_err(|e| e.to_string())?;
-        guard.subs_conn()?
+        guard.replica_arc()
     };
-    db_update_subscription(&conn, &id, title.as_deref(), url.as_deref()).await
+    if let Some(arc) = arc {
+        run_subs_in_blocking(arc, move |arc| async move {
+            let conn = arc.connect().map_err(|e| e.to_string())?;
+            db_update_subscription(&conn, &id, title.as_deref(), url.as_deref()).await
+        })
+        .await
+    } else {
+        let conn = {
+            let guard = db.lock().map_err(|e| e.to_string())?;
+            guard.subs_conn()?
+        };
+        db_update_subscription(&conn, &id, title.as_deref(), url.as_deref()).await
+    }
 }
 
 #[tauri::command]
@@ -89,35 +172,77 @@ async fn fetch_feed(
     db: State<'_, Mutex<AppDb>>,
     subscription_id: String,
 ) -> Result<FetchFeedResult, String> {
-    let (subs_conn, cache_conn) = {
+    let (arc, cache_conn) = {
         let guard = db.lock().map_err(|e| e.to_string())?;
-        (guard.subs_conn()?, guard.cache_conn()?)
+        (guard.replica_arc(), guard.cache_conn()?)
     };
-    let sub = db_get_subscription_by_id(&subs_conn, &subscription_id)
+    let sub = if let Some(ref arc) = arc {
+        let sid = subscription_id.clone();
+        run_subs_in_blocking(arc.clone(), move |arc| async move {
+            let conn = arc.connect().map_err(|e| e.to_string())?;
+            db_get_subscription_by_id(&conn, &sid).await
+        })
         .await?
-        .ok_or_else(|| "Subscription not found".to_string())?;
-    let (feed_title, feed_link, feed_description, entries) = feed::fetch_and_parse(&sub.url)?;
+        .ok_or_else(|| "Subscription not found".to_string())?
+    } else {
+        let subs_conn = {
+            let guard = db.lock().map_err(|e| e.to_string())?;
+            guard.subs_conn()?
+        };
+        db_get_subscription_by_id(&subs_conn, &subscription_id)
+            .await?
+            .ok_or_else(|| "Subscription not found".to_string())?
+    };
+    let (feed_title, feed_link, feed_description, entries) =
+        feed::fetch_and_parse(&sub.url).await?;
     let latest_ts = entries.iter().filter_map(|(_, _, _, pt, _)| *pt).max();
     let items: Vec<(String, String, String, Option<i64>, Option<String>)> = entries
         .into_iter()
         .map(|(id, title, link, published_at, content)| (id, title, link, published_at, content))
         .collect();
     let inserted = db_insert_feed_items(&cache_conn, &subscription_id, items).await?;
-    if let Some(ts) = latest_ts {
-        db_set_subscription_last_item_published(&subs_conn, &subscription_id, ts).await?;
-    }
-    if let Some(ref title) = feed_title {
-        if !title.is_empty() {
-            db_set_subscription_title_if_empty(&subs_conn, &subscription_id, title).await?;
+    if let Some(arc) = arc {
+        let subscription_id = subscription_id.clone();
+        run_subs_in_blocking(arc, move |arc| async move {
+            let conn = arc.connect().map_err(|e| e.to_string())?;
+            if let Some(ts) = latest_ts {
+                db_set_subscription_last_item_published(&conn, &subscription_id, ts).await?;
+            }
+            if let Some(ref title) = feed_title {
+                if !title.is_empty() {
+                    db_set_subscription_title_if_empty(&conn, &subscription_id, title).await?;
+                }
+            }
+            db_set_subscription_link_and_description(
+                &conn,
+                &subscription_id,
+                feed_link.as_deref(),
+                feed_description.as_deref(),
+            )
+            .await
+        })
+        .await?;
+    } else {
+        let subs_conn = {
+            let guard = db.lock().map_err(|e| e.to_string())?;
+            guard.subs_conn()?
+        };
+        if let Some(ts) = latest_ts {
+            db_set_subscription_last_item_published(&subs_conn, &subscription_id, ts).await?;
         }
+        if let Some(ref title) = feed_title {
+            if !title.is_empty() {
+                db_set_subscription_title_if_empty(&subs_conn, &subscription_id, title).await?;
+            }
+        }
+        db_set_subscription_link_and_description(
+            &subs_conn,
+            &subscription_id,
+            feed_link.as_deref(),
+            feed_description.as_deref(),
+        )
+        .await?;
     }
-    db_set_subscription_link_and_description(
-        &subs_conn,
-        &subscription_id,
-        feed_link.as_deref(),
-        feed_description.as_deref(),
-    )
-    .await?;
     Ok(FetchFeedResult { item_count: inserted })
 }
 
@@ -159,8 +284,15 @@ async fn set_remote_config(
 ) -> Result<(), String> {
     db_set_remote_config_credentials(&url, &auth_token)?;
     if url.trim().is_empty() && auth_token.trim().is_empty() {
-        let guard = db.lock().map_err(|e| e.to_string())?;
-        *guard.replica.lock().map_err(|e| e.to_string())? = None;
+        let old = {
+            let guard = db.lock().map_err(|e| e.to_string())?;
+            let mut r = guard.replica.lock().map_err(|e| e.to_string())?;
+            std::mem::take(&mut *r)
+        };
+        // Drop replica on a dedicated thread to avoid dropping libsql runtime on async worker
+        if old.is_some() {
+            std::thread::spawn(move || drop(old));
+        }
         return Ok(());
     }
     let (path, url, auth_token) = {
@@ -171,28 +303,54 @@ async fn set_remote_config(
             auth_token.trim().to_string(),
         )
     };
-    let replica_db = libsql::Builder::new_remote_replica(&path, url, auth_token)
-        .build()
-        .await
-        .map_err(|e| e.to_string())?;
-    let conn = replica_db.connect().map_err(|e| e.to_string())?;
-    db_run_subscription_schema(&conn).await?;
+    // Create replica and run schema on a dedicated thread so no Connection/runtime
+    // is created or dropped on the async worker (avoids tokio panic).
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let result = (|| -> Result<std::sync::Arc<libsql::Database>, String> {
+            let rt = tauri::async_runtime::TokioRuntime::new().map_err(|e| e.to_string())?;
+            let replica_db = rt
+                .block_on(libsql::Builder::new_remote_replica(&path, url, auth_token).build())
+                .map_err(|e| e.to_string())?;
+            let conn = replica_db.connect().map_err(|e| e.to_string())?;
+            rt.block_on(db_run_subscription_schema(&conn))?;
+            Ok(std::sync::Arc::new(replica_db))
+        })();
+        let _ = tx.send(result);
+    });
+    let replica_arc = tauri::async_runtime::spawn_blocking(move || {
+        rx.recv().map_err(|_| "replica init thread exited without sending".to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let guard = db.lock().map_err(|e| e.to_string())?;
-    *guard.replica.lock().map_err(|e| e.to_string())? = Some(replica_db);
+    *guard.replica.lock().map_err(|e| e.to_string())? = Some(replica_arc);
     Ok(())
 }
 
 #[tauri::command]
 async fn sync_subscriptions(db: State<'_, Mutex<AppDb>>) -> Result<(), String> {
-    let replica = {
+    let arc = {
         let guard = db.lock().map_err(|e| e.to_string())?;
-        let mut replica_guard = guard.replica.lock().map_err(|e| e.to_string())?;
-        std::mem::take(&mut *replica_guard)
+        guard.replica_arc()
     };
-    if let Some(replica_db) = replica {
-        replica_db.sync().await.map_err(|e| e.to_string())?;
-        let guard = db.lock().map_err(|e| e.to_string())?;
-        *guard.replica.lock().map_err(|e| e.to_string())? = Some(replica_db);
+    if let Some(arc) = arc {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(), String> {
+                let rt = tauri::async_runtime::TokioRuntime::new().map_err(|e| e.to_string())?;
+                rt.block_on(async move {
+                    arc.sync().await.map_err(|e| e.to_string())?;
+                    Ok(())
+                })
+            })();
+            let _ = tx.send(result);
+        });
+        tauri::async_runtime::spawn_blocking(move || {
+            rx.recv().map_err(|_| "sync thread exited without sending".to_string())?
+        })
+        .await
+        .map_err(|e| e.to_string())??;
     }
     Ok(())
 }
@@ -220,17 +378,24 @@ pub fn run() {
             if let (Some(u), Some(t)) = (&url, &auth_token) {
                 if !u.is_empty() && !t.is_empty() {
                     let path = replica_path.to_string_lossy().to_string();
-                    match tauri::async_runtime::block_on(async {
-                        libsql::Builder::new_remote_replica(&path, u.clone(), t.clone())
-                            .build()
-                            .await
-                    }) {
-                        Ok(replica_db) => {
+                    let u = u.clone();
+                    let t = t.clone();
+                    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                    std::thread::spawn(move || {
+                        let result = (|| -> Result<std::sync::Arc<libsql::Database>, String> {
+                            let rt =
+                                tauri::async_runtime::TokioRuntime::new().map_err(|e| e.to_string())?;
+                            let replica_db = rt
+                                .block_on(libsql::Builder::new_remote_replica(&path, u, t).build())
+                                .map_err(|e| e.to_string())?;
                             let conn = replica_db.connect().map_err(|e| e.to_string())?;
-                            tauri::async_runtime::block_on(db::run_subscription_schema_on_conn(&conn))?;
-                            *app_db.replica.lock().map_err(|e| e.to_string())? = Some(replica_db);
-                        }
-                        Err(_) => {}
+                            rt.block_on(db::run_subscription_schema_on_conn(&conn))?;
+                            Ok(std::sync::Arc::new(replica_db))
+                        })();
+                        let _ = tx.send(result);
+                    });
+                    if let Ok(Ok(replica_arc)) = rx.recv() {
+                        *app_db.replica.lock().map_err(|e| e.to_string())? = Some(replica_arc);
                     }
                 }
             }
