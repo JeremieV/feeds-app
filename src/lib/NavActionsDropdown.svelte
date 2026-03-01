@@ -11,6 +11,8 @@
   };
 
   const actions = getContext<NavActions>("navActions");
+  /** When true, menu opens above the trigger (e.g. when tab bar is at bottom). */
+  let { openAbove = false }: { openAbove?: boolean } = $props();
   let open = $state(false);
   let triggerEl = $state<HTMLButtonElement | null>(null);
 
@@ -47,7 +49,9 @@
     </button>
     {#if open}
       <div
-        class="absolute right-0 top-full z-50 mt-1 min-w-[10rem] rounded border border-neutral-200 dark:border-neutral-600 bg-white dark:bg-neutral-800 py-1 shadow-lg"
+        class="absolute right-0 z-50 min-w-[10rem] rounded border border-neutral-200 dark:border-neutral-600 bg-white dark:bg-neutral-800 py-1 shadow-lg {openAbove
+          ? 'bottom-full mb-1'
+          : 'top-full mt-1'}"
         role="menu"
       >
         <button

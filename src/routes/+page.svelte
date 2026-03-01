@@ -175,34 +175,6 @@
 </svelte:head>
 
 <div class="flex flex-col h-full min-h-0 bg-neutral-100 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100">
-  {#if $feedSubscriptions.length > 0}
-    <div
-      class="flex items-center gap-0 shrink-0 border-b border-neutral-200 dark:border-neutral-700"
-      role="tablist"
-    >
-      <div class="flex overflow-x-auto gap-0 flex-1 min-w-0 px-4">
-        {#each $feedSubscriptions as sub (sub.id)}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeFeedId === sub.id}
-            class="flex-shrink-0 px-4 py-2 rounded-t text-sm font-medium whitespace-nowrap transition-colors {activeFeedId === sub.id
-              ? "bg-neutral-200 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
-              : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200/50 dark:hover:bg-neutral-700/50 hover:text-neutral-900 dark:hover:text-neutral-100"}"
-            onclick={() => scrollToFeed(sub.id)}
-          >
-            {getTabLabel(sub)}
-          </button>
-        {/each}
-      </div>
-      <NavActionsDropdown />
-    </div>
-  {:else}
-    <div class="flex items-center shrink-0 border-b border-neutral-200 dark:border-neutral-700 px-4 py-2">
-      <NavActionsDropdown />
-    </div>
-  {/if}
-
   {#if $feedSubscriptions.length === 0}
     <div class="p-6 text-neutral-500 flex-1 min-h-0 overflow-auto">No feeds yet. Use the dropdown to add one.</div>
   {:else if loading}
@@ -210,7 +182,7 @@
   {:else}
     <div
       bind:this={scrollContainerEl}
-      class="flex overflow-x-auto overflow-y-hidden flex-1 min-h-0 m-4 gap-4 snap-x-mandatory"
+      class="flex overflow-x-auto overflow-y-hidden flex-1 min-h-0 m-4 mb-0 gap-4 snap-x-mandatory"
     >
       {#each $feedSubscriptions as sub (sub.id)}
         <section
@@ -259,4 +231,28 @@
       {/each}
     </div>
   {/if}
+
+  <div
+    class="flex items-center gap-0 shrink-0 px-4 py-2"
+    role="tablist"
+  >
+    {#if $feedSubscriptions.length > 0}
+      <div class="flex gap-1 overflow-x-auto gap-0 flex-1 min-w-0">
+        {#each $feedSubscriptions as sub (sub.id)}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeFeedId === sub.id}
+            class="flex-shrink-0 px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors {activeFeedId === sub.id
+              ? "bg-neutral-200 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
+              : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200/50 dark:hover:bg-neutral-700/50 hover:text-neutral-900 dark:hover:text-neutral-100"}"
+            onclick={() => scrollToFeed(sub.id)}
+          >
+            {getTabLabel(sub)}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    <NavActionsDropdown openAbove={true} />
+  </div>
 </div>
