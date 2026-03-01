@@ -138,7 +138,7 @@
   });
 </script>
 
-<div class="min-h-screen flex flex-col bg-neutral-100 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100">
+<div class="h-screen flex flex-col overflow-hidden bg-neutral-100 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100">
   <nav class="shrink-0 py-3 bg-white dark:bg-neutral-800 border-b border-neutral-200 dark:border-neutral-700">
     <div class="max-w-4xl mx-auto px-6 flex items-center justify-between">
       <a href="/" class="font-semibold text-lg text-neutral-900 dark:text-neutral-100 hover:underline">Feeds</a>
@@ -169,7 +169,7 @@
     </div>
   </nav>
 
-  <main class="flex-1">
+  <main class="flex-1 min-h-0 overflow-auto">
     <slot />
   </main>
 </div>

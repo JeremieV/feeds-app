@@ -7,6 +7,7 @@ use db::{
     get_feed_items as db_get_feed_items, get_remote_config as db_get_remote_config,
     get_subscription_by_id as db_get_subscription_by_id, get_subscriptions as db_get_subscriptions,
     insert_feed_items as db_insert_feed_items,
+    reorder_subscriptions as db_reorder_subscriptions,
     run_subscription_schema_on_conn as db_run_subscription_schema,
     set_remote_config_credentials as db_set_remote_config_credentials,
     set_subscription_last_item_published as db_set_subscription_last_item_published,
@@ -164,6 +165,27 @@ async fn update_subscription(
             guard.subs_conn()?
         };
         db_update_subscription(&conn, &id, title.as_deref(), url.as_deref()).await
+    }
+}
+
+#[tauri::command]
+async fn reorder_subscriptions(db: State<'_, Mutex<AppDb>>, ordered_ids: Vec<String>) -> Result<(), String> {
+    let arc = {
+        let guard = db.lock().map_err(|e| e.to_string())?;
+        guard.replica_arc()
+    };
+    if let Some(arc) = arc {
+        run_subs_in_blocking(arc, move |arc| async move {
+            let conn = arc.connect().map_err(|e| e.to_string())?;
+            db_reorder_subscriptions(&conn, &ordered_ids).await
+        })
+        .await
+    } else {
+        let conn = {
+            let guard = db.lock().map_err(|e| e.to_string())?;
+            guard.subs_conn()?
+        };
+        db_reorder_subscriptions(&conn, &ordered_ids).await
     }
 }
 
@@ -408,6 +430,7 @@ pub fn run() {
             add_feed,
             delete_subscription,
             update_subscription,
+            reorder_subscriptions,
             fetch_feed,
             get_feed_items,
             get_remote_config,

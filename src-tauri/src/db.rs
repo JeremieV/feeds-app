@@ -269,6 +269,30 @@ pub async fn get_subscription_by_id(
     Ok(None)
 }
 
+pub async fn reorder_subscriptions(conn: &Connection, ordered_ids: &[String]) -> Result<(), String> {
+    if ordered_ids.is_empty() {
+        return Ok(());
+    }
+    // Avoid UNIQUE(sort_order) violations: first set all to negative indices, then to 0..n
+    for (i, id) in ordered_ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE subscriptions SET sort_order = ?1 WHERE id = ?2",
+            params![-(i as i64) - 1, id.clone()],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    for (i, id) in ordered_ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE subscriptions SET sort_order = ?1 WHERE id = ?2",
+            params![i as i64, id.clone()],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub async fn set_subscription_last_item_published(
     conn: &Connection,
     subscription_id: &str,

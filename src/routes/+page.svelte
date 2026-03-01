@@ -15,6 +15,7 @@
   let loading = $state(true);
   let error = $state<string | null>(null);
   let deleteLoadingId = $state<string | null>(null);
+  let draggingId = $state<string | null>(null);
 
   async function loadSubscriptions() {
     loading = true;
@@ -41,6 +42,41 @@
     }
   }
 
+  function handleDragStart(e: DragEvent, id: string) {
+    draggingId = id;
+    e.dataTransfer?.setData("text/plain", id);
+    e.dataTransfer!.effectAllowed = "move";
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  }
+
+  function handleDragEnd() {
+    draggingId = null;
+  }
+
+  async function handleDrop(e: DragEvent, dropTargetId: string) {
+    e.preventDefault();
+    const draggedId = e.dataTransfer?.getData("text/plain");
+    if (!draggedId || draggedId === dropTargetId) return;
+    const fromIdx = subscriptions.findIndex((s) => s.id === draggedId);
+    const toIdx = subscriptions.findIndex((s) => s.id === dropTargetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const reordered = [...subscriptions];
+    const [removed] = reordered.splice(fromIdx, 1);
+    reordered.splice(toIdx, 0, removed);
+    subscriptions = reordered;
+    try {
+      await invoke("reorder_subscriptions", { orderedIds: reordered.map((s) => s.id) });
+      refreshSubscriptionsTrigger.update((n) => n + 1);
+    } catch {
+      subscriptions = await invoke("get_subscriptions");
+    }
+  }
+
+  function handleDragOver(e: DragEvent) {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  }
+
   $effect(() => {
     $refreshSubscriptionsTrigger;
     loadSubscriptions();
@@ -58,11 +94,27 @@
     {:else}
       <ul class="space-y-2">
         {#each subscriptions as sub (sub.id)}
-          <li class="flex items-center justify-between gap-3">
+          <li
+            class="flex items-center justify-between gap-3 rounded px-2 py-1 -mx-2 {draggingId === sub.id
+              ? 'opacity-50'
+              : ''}"
+            draggable="true"
+            data-subscription-id={sub.id}
+            ondragstart={(e) => handleDragStart(e, sub.id)}
+            ondragend={handleDragEnd}
+            ondragover={handleDragOver}
+            ondrop={(e) => handleDrop(e, sub.id)}
+          >
+            <span
+              class="shrink-0 cursor-grab active:cursor-grabbing text-neutral-400 dark:text-neutral-500 select-none touch-none"
+              aria-hidden="true"
+              title="Drag to reorder"
+            >⋮⋮</span>
             <div class="min-w-0 flex-1">
               <a
                 href="/feed/{sub.id}"
                 class="font-medium text-blue-600 dark:text-blue-400 hover:underline truncate block"
+                onclick={(e) => e.stopPropagation()}
               >
                 {sub.title || sub.url}
               </a>
