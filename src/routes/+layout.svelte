@@ -1,13 +1,16 @@
 <script lang="ts">
   import "../app.css";
+  import { setContext } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { refreshSubscriptionsTrigger } from "$lib/stores";
+  import { feedSubscriptions, refreshSubscriptionsTrigger } from "$lib/stores";
 
   interface Subscription {
     id: string;
     sortOrder: number;
     url: string;
     title: string;
+    link: string | null;
+    description: string | null;
     lastRead: number | null;
     lastItemPublished: number | null;
   }
@@ -136,40 +139,37 @@
   $effect(() => {
     loadRemoteStatus();
   });
+
+  async function loadSubscriptions() {
+    try {
+      const subs = await invoke<Subscription[]>("get_subscriptions");
+      feedSubscriptions.set(subs);
+    } catch {
+      feedSubscriptions.set([]);
+    }
+  }
+
+  $effect(() => {
+    const _trigger = $refreshSubscriptionsTrigger;
+    loadSubscriptions();
+  });
+
+  setContext("navActions", {
+    refreshAllFeeds,
+    openAddFeedModal,
+    get remoteSignedIn() {
+      return remoteSignedIn;
+    },
+    signOut,
+    openRemoteModal,
+    get refreshAllLoading() {
+      return refreshAllLoading;
+    },
+  });
 </script>
 
 <div class="h-screen flex flex-col overflow-hidden bg-neutral-100 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100">
-  <nav class="shrink-0 py-3 bg-white dark:bg-neutral-800 border-b border-neutral-200 dark:border-neutral-700">
-    <div class="max-w-4xl mx-auto px-6 flex items-center justify-between">
-      <a href="/" class="font-semibold text-lg text-neutral-900 dark:text-neutral-100 hover:underline">Feeds</a>
-      <div class="flex items-center gap-3">
-        <button
-          type="button"
-          class="rounded px-3 py-1.5 text-sm bg-neutral-200 dark:bg-neutral-600 hover:bg-neutral-300 dark:hover:bg-neutral-500 disabled:opacity-50"
-          onclick={refreshAllFeeds}
-          disabled={refreshAllLoading}
-        >
-          {refreshAllLoading ? "Refreshing…" : "Refresh"}
-        </button>
-        <button
-          type="button"
-          class="rounded px-3 py-1.5 text-sm bg-blue-600 text-white hover:bg-blue-700"
-          onclick={openAddFeedModal}
-        >
-          Add feed
-        </button>
-        <button
-          type="button"
-          class="rounded px-3 py-1.5 text-sm border border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700"
-          onclick={() => remoteSignedIn ? signOut() : openRemoteModal()}
-        >
-          {remoteSignedIn ? "Sign out" : "Sign in"}
-        </button>
-      </div>
-    </div>
-  </nav>
-
-  <main class="flex-1 min-h-0 overflow-auto">
+  <main class="flex-1 min-h-0 flex flex-col overflow-hidden">
     <slot />
   </main>
 </div>
