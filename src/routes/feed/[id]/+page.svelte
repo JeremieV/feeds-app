@@ -226,10 +226,15 @@
       <ul class="space-y-1">
         {#each items as item (item.id)}
           <li class="py-1">
-            <button
-              type="button"
+            <a
+              href={item.link || '#'}
+              target="_blank"
+              rel="noopener noreferrer"
               class="inline-flex flex-wrap items-baseline gap-x-2 group text-left"
-              onclick={() => item.link && openLink(item.link)}
+              onclick={(e) => {
+                e.preventDefault();
+                if (item.link) openLink(item.link);
+              }}
             >
               <span class="font-medium text-blue-600 dark:text-blue-400 group-hover:underline">
                 {item.title || "(no title)"}
@@ -239,7 +244,7 @@
                   ({itemDomainIfExternal(item.link)})
                 </span>
               {/if}
-            </button>
+            </a>
             {#if item.publishedAt}
               <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
                 {formatDate(item.publishedAt)}

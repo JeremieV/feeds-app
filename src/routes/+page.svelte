@@ -29,15 +29,6 @@
     }
   }
 
-  function formatTs(ms: number | null): string {
-    if (ms == null) return "Never";
-    try {
-      return new Date(ms).toLocaleString();
-    } catch {
-      return "Never";
-    }
-  }
-
   async function handleDelete(subscriptionId: string) {
     deleteLoadingId = subscriptionId;
     try {
@@ -65,35 +56,26 @@
     {:else if subscriptions.length === 0}
       <p class="text-neutral-500">No feeds yet. Use the Add feed button above to add one.</p>
     {:else}
-      <ul class="space-y-3">
+      <ul class="space-y-2">
         {#each subscriptions as sub (sub.id)}
-          <li
-            class="p-4 bg-white dark:bg-neutral-800 rounded-lg shadow border border-neutral-200 dark:border-neutral-700"
-          >
-            <div class="flex flex-wrap items-center gap-2 justify-between">
-              <div class="min-w-0 flex-1">
-                <a
-                  href="/feed/{sub.id}"
-                  class="font-medium text-blue-600 dark:text-blue-400 hover:underline truncate block"
-                >
-                  {sub.title || sub.url}
-                </a>
-                <p class="text-sm text-neutral-500 dark:text-neutral-400 truncate">{sub.url}</p>
-                <p class="text-xs text-neutral-400 dark:text-neutral-500 mt-1">
-                  Last read: {formatTs(sub.lastRead)} · Last item: {formatTs(sub.lastItemPublished)}
-                </p>
-              </div>
-              <div class="flex gap-2 shrink-0">
-                <button
-                  type="button"
-                  class="rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-3 py-1.5 text-sm hover:bg-red-200 dark:hover:bg-red-900/60 disabled:opacity-50"
-                  onclick={() => handleDelete(sub.id)}
-                  disabled={deleteLoadingId === sub.id}
-                >
-                  {deleteLoadingId === sub.id ? "Deleting…" : "Delete"}
-                </button>
-              </div>
+          <li class="flex items-center justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <a
+                href="/feed/{sub.id}"
+                class="font-medium text-blue-600 dark:text-blue-400 hover:underline truncate block"
+              >
+                {sub.title || sub.url}
+              </a>
+              <p class="text-sm text-neutral-500 dark:text-neutral-400 truncate">{sub.url}</p>
             </div>
+            <button
+              type="button"
+              class="rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-3 py-1.5 text-sm hover:bg-red-200 dark:hover:bg-red-900/60 disabled:opacity-50 shrink-0"
+              onclick={() => handleDelete(sub.id)}
+              disabled={deleteLoadingId === sub.id}
+            >
+              {deleteLoadingId === sub.id ? "Deleting…" : "Delete"}
+            </button>
           </li>
         {/each}
       </ul>
