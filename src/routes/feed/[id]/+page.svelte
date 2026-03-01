@@ -2,6 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { page } from "$app/stores";
   import { goto } from "$app/navigation";
+  import { feedSubscriptions } from "$lib/stores";
 
   interface FeedItem {
     id: string;
@@ -29,23 +30,14 @@
   let items = $state<FeedItem[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
-  let subscriptionIds = $state<string[]>([]);
-
-  async function loadSubscriptionsOrder() {
-    try {
-      const subs = await invoke<Subscription[]>("get_subscriptions");
-      subscriptionIds = subs.map((s) => s.id);
-    } catch {
-      subscriptionIds = [];
-    }
-  }
 
   function getPrevNext(): { prev: string | null; next: string | null } {
-    const idx = subscriptionIds.indexOf(subscriptionId ?? "");
+    const ids = $feedSubscriptions.map((s) => s.id);
+    const idx = ids.indexOf(subscriptionId ?? "");
     if (idx === -1) return { prev: null, next: null };
     return {
-      prev: idx > 0 ? subscriptionIds[idx - 1] : null,
-      next: idx >= 0 && idx < subscriptionIds.length - 1 ? subscriptionIds[idx + 1] : null,
+      prev: idx > 0 ? ids[idx - 1] : null,
+      next: idx >= 0 && idx < ids.length - 1 ? ids[idx + 1] : null,
     };
   }
 
@@ -174,11 +166,9 @@
   }
 
   $effect(() => {
-    subscriptionId = $page.params.id;
     if (subscriptionId) {
       loadSubscription();
       loadItems();
-      loadSubscriptionsOrder();
     }
   });
 </script>
@@ -190,8 +180,7 @@
   onwheel={handleWheel}
 />
 
-<main class="min-h-screen bg-neutral-100 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 p-6">
-  <div class="max-w-4xl mx-auto">
+<div>
     {#if !subscriptionId}
       <p class="text-neutral-500">No feed selected.</p>
     {:else if loading}
@@ -261,5 +250,4 @@
       </ul>
       {/if}
     {/if}
-  </div>
-</main>
+</div>
