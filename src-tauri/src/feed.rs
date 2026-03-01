@@ -13,12 +13,11 @@ pub async fn fetch_and_parse(
     ),
     String,
 > {
-    let body = reqwest::get(url)
-        .await
-        .map_err(|e| e.to_string())?
-        .bytes()
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = reqwest::get(url).await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    let body = resp.bytes().await.map_err(|e| e.to_string())?;
     let feed = parser::parse(Cursor::new(body.as_ref())).map_err(|e| e.to_string())?;
     let feed_title = feed.title.map(|t| t.content);
     let feed_link = feed

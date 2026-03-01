@@ -1,0 +1,12 @@
+{"data":{"url":"https://news.ycombinator.com/rss"},"hypothesisId":"D","location":"feed.rs:fetch_and_parse","message":"fetch_start","sessionId":"80f6d0","timestamp":1772153596320}
+{"data":{"content_encoding":"","status":200},"hypothesisId":"B,C","location":"feed.rs:after_get","message":"response","sessionId":"80f6d0","timestamp":1772153597191}
+{"data":{"body_len":11378,"first2_hex":"3c72"},"hypothesisId":"A","location":"feed.rs:after_bytes","message":"body","sessionId":"80f6d0","timestamp":1772153597192}
+{"data":{"entry_count":30},"hypothesisId":"A,E","location":"feed.rs:after_parse","message":"parsed","sessionId":"80f6d0","timestamp":1772153597206}
+{"data":{"url":"https://www.reddit.com/r/StableDiffusion/.rss"},"hypothesisId":"D","location":"feed.rs:fetch_and_parse","message":"fetch_start","sessionId":"80f6d0","timestamp":1772153598297}
+{"data":{"err":"HTTP 403 Forbidden"},"hypothesisId":"B,C,E","location":"lib.rs:fetch_feed","message":"fetch_and_parse_err","sessionId":"80f6d0","timestamp":1772153598330}
+{"data":{"url":"https://news.ycombinator.com/rss"},"hypothesisId":"D","location":"feed.rs:fetch_and_parse","message":"fetch_start","sessionId":"80f6d0","timestamp":1772153602129}
+{"data":{"content_encoding":"","status":200},"hypothesisId":"B,C","location":"feed.rs:after_get","message":"response","sessionId":"80f6d0","timestamp":1772153603129}
+{"data":{"body_len":11378,"first2_hex":"3c72"},"hypothesisId":"A","location":"feed.rs:after_bytes","message":"body","sessionId":"80f6d0","timestamp":1772153603130}
+{"data":{"entry_count":30},"hypothesisId":"A,E","location":"feed.rs:after_parse","message":"parsed","sessionId":"80f6d0","timestamp":1772153603136}
+{"data":{"url":"https://www.reddit.com/r/StableDiffusion/.rss"},"hypothesisId":"D","location":"feed.rs:fetch_and_parse","message":"fetch_start","sessionId":"80f6d0","timestamp":1772153604236}
+{"data":{"err":"HTTP 403 Forbidden"},"hypothesisId":"B,C,E","location":"lib.rs:fetch_feed","message":"fetch_and_parse_err","sessionId":"80f6d0","timestamp":1772153604271}
